@@ -1,0 +1,33 @@
+# phonema-rust configuration
+# Copy to ~/.config/phonema-rust/config.toml and edit.
+
+[server]
+host = "0.0.0.0"
+port = 8000
+
+[twitch]
+client_id = "0dy5ss974g4hsuygfbvju265xrhb87"  # default app, override for your own
+# redemption_name = "Bot parla"               # custom reward title to listen to; omit for ALL
+
+[queue]
+max_size = 10
+timeout_secs = 5
+
+[tts]
+# URL of the zonos3-server (ZONOS3-Mini ggml runtime)
+url = "http://127.0.0.1:1919"
+language = "it_it"
+
+[audio]
+# PulseAudio/PipeWire sink name; empty = system default
+sink_name = ""
+sample_rate = 44100
+
+[voice]
+# "random" or "sequential"
+mode = "random"
+# Server speaker ids (see GET /v2/speakers) and/or reference clip files
+voices = []
+voices_dir = "config/voices"
+
+blacklist = []

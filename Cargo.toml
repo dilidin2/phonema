@@ -1,0 +1,27 @@
+[package]
+name = "phonema-rust"
+version = "0.1.0"
+edition = "2021"
+description = "Real-time TTS service for Twitch channel point redemptions, powered by ZONOS3-Mini"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+bytes = "1"
+futures-util = "0.3"
+libpulse-binding = "2"
+libpulse-simple-binding = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+strip = true
