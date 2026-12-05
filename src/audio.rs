@@ -42,10 +42,13 @@ pub fn spawn(mut rx: tokio::sync::mpsc::Receiver<Vec<f32>>, sink: Option<String>
 
             while let Some(chunk) = rx.blocking_recv() {
                 let bytes: Vec<u8> = chunk.iter().flat_map(|f| f.to_le_bytes()).collect();
+                if bytes.is_empty() {
+                    continue;
+                }
                 let mut try_reopen = false;
                 if let Ok(s) = &mut stream {
                     if let Err(e) = s.write(&bytes) {
-                        warn!("audio write failed ({e:?}), reopening stream");
+                        warn!("audio write failed ({e:?}, {} bytes), reopening stream", bytes.len());
                         try_reopen = true;
                     }
                 } else {

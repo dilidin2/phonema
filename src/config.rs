@@ -79,7 +79,7 @@ pub struct TtsCfg {
 
 impl Default for TtsCfg {
     fn default() -> Self {
-        Self { url: "http://127.0.0.1:1919".into(), language: "it_it".into() }
+        Self { url: "http://127.0.0.1:1919".into(), language: "it".into() }
     }
 }
 
@@ -191,4 +191,9 @@ pub fn config_dir() -> PathBuf {
 /// XDG state dir for this app: ~/.local/state/phonema (tokens live here)
 pub fn state_dir() -> PathBuf {
     xdg_home("XDG_STATE_HOME", ".local/state").join("phonema")
+}
+
+/// XDG data dir for this app: ~/.local/share/phonema (managed zonos3 install)
+pub fn data_dir() -> PathBuf {
+    xdg_home("XDG_DATA_HOME", ".local/share").join("phonema")
 }

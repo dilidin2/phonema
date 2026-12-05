@@ -100,7 +100,7 @@ async fn tts_status(State(s): State<Arc<AppState>>) -> impl IntoResponse {
 async fn twitch_connect(State(s): State<Arc<AppState>>) -> impl IntoResponse {
     match s.twitch.connect().await {
         Ok(()) => {
-            let (_, bid, _, _) = s.twitch.status();
+            let (_, bid, _, _) = s.twitch.status().await;
             (StatusCode::OK, Json(serde_json::json!({ "status": "connected", "broadcaster_id": bid })))
         }
         Err(e) => (
@@ -111,12 +111,12 @@ async fn twitch_connect(State(s): State<Arc<AppState>>) -> impl IntoResponse {
 }
 
 async fn twitch_disconnect(State(s): State<Arc<AppState>>) -> impl IntoResponse {
-    s.twitch.disconnect();
+    s.twitch.disconnect().await;
     (StatusCode::OK, Json(serde_json::json!({ "status": "disconnected" })))
 }
 
 async fn twitch_status(State(s): State<Arc<AppState>>) -> impl IntoResponse {
-    let (connected, broadcaster_id, auth_status, tokens_exist) = s.twitch.status();
+    let (connected, broadcaster_id, auth_status, tokens_exist) = s.twitch.status().await;
     Json(serde_json::json!({
         "connected": connected,
         "broadcaster_id": broadcaster_id,
@@ -144,6 +144,6 @@ async fn auth_start(State(s): State<Arc<AppState>>) -> impl IntoResponse {
 }
 
 async fn auth_status(State(s): State<Arc<AppState>>) -> impl IntoResponse {
-    let (_, _, auth_status, tokens_exist) = s.twitch.status();
+    let (_, _, auth_status, tokens_exist) = s.twitch.status().await;
     Json(serde_json::json!({ "auth_status": auth_status, "tokens_exist": tokens_exist }))
 }

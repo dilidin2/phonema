@@ -235,8 +235,8 @@ impl Service {
         Ok(found)
     }
 
-    pub fn disconnect(&self) {
-        let inner = self.inner.blocking_lock();
+    pub async fn disconnect(&self) {
+        let inner = self.inner.lock().await;
         if let Some(tx) = inner.shutdown.as_ref() {
             let _ = tx.send(true);
         }
@@ -244,8 +244,8 @@ impl Service {
     }
 
     /// (running, broadcaster_id, auth_status, tokens_on_disk)
-    pub fn status(&self) -> (bool, Option<String>, String, bool) {
-        let inner = self.inner.blocking_lock();
+    pub async fn status(&self) -> (bool, Option<String>, String, bool) {
+        let inner = self.inner.lock().await;
         (
             inner.running,
             inner.broadcaster.clone(),

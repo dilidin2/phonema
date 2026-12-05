@@ -102,13 +102,11 @@ impl Worker {
             buf.extend_from_slice(&chunk);
             let usable = buf.len() - buf.len() % 4;
             if usable > 0 {
-                let tail = buf[usable..].to_vec();
-                buf.clear();
                 let mut samples = Vec::with_capacity(usable / 4);
-                for w in buf.as_chunks::<4>().0 {
+                for w in buf[..usable].as_chunks::<4>().0 {
                     samples.push(f32::from_le_bytes(*w));
                 }
-                buf.extend_from_slice(&tail);
+                buf.drain(..usable);
                 if self.audio_tx.send(samples).await.is_err() {
                     warn!("audio thread gone, aborting generation");
                     break;

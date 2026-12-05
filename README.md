@@ -22,7 +22,7 @@ Two processes, by design:
 | process | role |
 |---|---|
 | `phonema` | this repo: Twitch, queue, audio, HTTP API |
-| `zonos3-server` | TTS engine, run separately on `127.0.0.1:1919` |
+| `zonos3-server` | TTS engine on `127.0.0.1:1919`, spawned automatically on first run |
 
 ## Build
 
@@ -34,29 +34,32 @@ Requires libpulse dev headers (openSUSE: `zypper install libpulse-devel`).
 
 ## Run
 
-1. Start the engine (see zonos3-server README for weights download):
+```sh
+./target/release/phonema
+```
 
-   ```sh
-   zonos3-server gguf/backbone-ptq.gguf --port 1919
-   ```
+On first run phonema bootstraps everything under `~/.local/share/phonema/zonos3/`:
 
-2. Configure: copy `config.example.toml` to `~/.config/phonema/config.toml`,
-   or pass a path as the first argument.
+1. shallow-clones Zyphra/ZONOS3 and builds `zonos3-server` (needs `git`, `cmake`,
+   a C++ compiler and `cargo`);
+2. downloads the model weights (~1.2 GB) and the bundled Italian voices;
+3. spawns the engine and waits for it to become healthy.
 
-3. Start:
+Later runs reuse the checkout/build/weights and only restart the engine.
+If `[tts] url` points at a non-local host, phonema assumes the engine runs
+elsewhere and just probes it.
 
-   ```sh
-   ./target/release/phonema
-   ```
+A default `~/.config/phonema/config.toml` is created automatically; edit it or
+pass a path as the first argument.
 
-4. Authorize Twitch (once; token saved to `~/.local/state/phonema/token.json`):
+Authorize Twitch once (token saved to `~/.local/state/phonema/token.json`):
 
-   ```sh
-   curl -X POST http://localhost:8000/twitch/auth/start
-   # open the verification_uri and enter the user_code
-   ```
+```sh
+curl -X POST http://localhost:8100/twitch/auth/start
+# open the verification_uri and enter the user_code
+```
 
-   After authorization completes, the EventSub listener connects automatically.
+After authorization completes, the EventSub listener connects automatically.
 
 ## HTTP API
 
@@ -89,3 +92,4 @@ round-robins.
 - No PyTorch/Python at runtime; one static-ish binary.
 - TOML config instead of YAML.
 - Token lives in the XDG state dir, not the repo.
+- Engine, weights and voices are bootstrapped into the XDG data dir on first run.

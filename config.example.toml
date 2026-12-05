@@ -16,7 +16,7 @@ timeout_secs = 5
 [tts]
 # URL of the zonos3-server (ZONOS3-Mini ggml runtime)
 url = "http://127.0.0.1:1919"
-language = "it_it"
+language = "it"
 
 [audio]
 # PulseAudio/PipeWire sink name; empty = system default

@@ -3,6 +3,7 @@
 
 mod api;
 mod audio;
+mod bootstrap;
 mod config;
 mod engine;
 mod twitch;
@@ -32,20 +33,29 @@ async fn main() -> anyhow::Result<()> {
     let explicit = std::env::args().nth(1).map(std::path::PathBuf::from);
     let cfg = config::Config::load(explicit.as_deref())?;
 
-    // TTS engine: fail fast if the zonos3 server is not reachable.
-    let engine = Arc::new(Engine::new(&cfg.tts.url));
-    let mut attempts = 0;
-    while !engine.health().await {
-        attempts += 1;
-        if attempts >= 6 {
-            anyhow::bail!(
-                "zonos3-server not reachable at {} (is it running? try: zonos3-server gguf/backbone-ptq.gguf)",
-                cfg.tts.url
-            );
+    // TTS engine: manage the local server ourselves, or require an external one.
+    let managed: Option<tokio::process::Child> = if bootstrap::is_local(&cfg.tts.url) {
+        match bootstrap::ensure(&cfg.tts.url).await {
+            Ok(child) => child,
+            Err(e) => {
+                error!("engine bootstrap failed: {e:#}");
+                return Err(e);
+            }
         }
-        warn!("zonos3-server not reachable yet, retrying in 5 s");
-        tokio::time::sleep(Duration::from_secs(5)).await;
-    }
+    } else {
+        let engine_probe = Engine::new(&cfg.tts.url);
+        let mut attempts = 0;
+        while !engine_probe.health().await {
+            attempts += 1;
+            if attempts >= 6 {
+                anyhow::bail!("external zonos3-server not reachable at {}", cfg.tts.url);
+            }
+            warn!("zonos3-server not reachable yet, retrying in 5 s");
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        None
+    };
+    let engine = Arc::new(Engine::new(&cfg.tts.url));
     match engine.capabilities().await {
         Ok(caps) => {
             let langs = caps["text_norm_languages"]
@@ -105,7 +115,7 @@ async fn main() -> anyhow::Result<()> {
         depth.clone(),
         Duration::from_secs(cfg.queue.timeout_secs),
     );
-    if twitch.status().3 {
+    if twitch.status().await.3 {
         info!("saved token found, connecting to Twitch");
         if let Err(e) = twitch.connect().await {
             warn!("auto-connect failed: {e:#} (use POST /twitch/auth/start)");
@@ -113,6 +123,9 @@ async fn main() -> anyhow::Result<()> {
     } else {
         warn!("no token.json in state dir, run POST /twitch/auth/start after startup");
     }
+
+    // Keep the managed server alive until shutdown (killed on drop).
+    let _managed_server = managed;
 
     let state = Arc::new(api::AppState {
         cfg,

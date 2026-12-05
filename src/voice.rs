@@ -131,7 +131,15 @@ pub async fn resolve(engine: &Engine, cfg: &VoiceCfg) -> Result<Rotator> {
     }
 
     if entries.is_empty() {
-        anyhow::bail!("no usable voices configured (check [voice] voices)");
+        // No explicit config: fall back to every default speaker the server serves.
+        for s in &default_speakers {
+            let name = s.label.clone().unwrap_or_else(|| s.id.clone());
+            info!("using default server speaker '{name}'");
+            entries.push(Entry { id: s.id.clone(), name });
+        }
+    }
+    if entries.is_empty() {
+        anyhow::bail!("no usable voices: configure [voice] voices or check the server default voices dir");
     }
     Ok(Rotator::new(entries, mode))
 }
