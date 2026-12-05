@@ -39,7 +39,6 @@ impl Default for ServerCfg {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TwitchCfg {
-    pub client_id: String,
     /// Only redemptions of the custom reward with this exact title are spoken.
     /// None = every custom redemption is spoken.
     pub redemption_name: Option<String>,
@@ -48,8 +47,6 @@ pub struct TwitchCfg {
 impl Default for TwitchCfg {
     fn default() -> Self {
         Self {
-            // public client id of the original phonema app; override with your own
-            client_id: "0dy5ss974g4hsuygfbvju265xrhb87".into(),
             redemption_name: None,
         }
     }
@@ -188,10 +185,6 @@ pub fn config_dir() -> PathBuf {
     xdg_home("XDG_CONFIG_HOME", ".config").join("phonema")
 }
 
-/// XDG state dir for this app: ~/.local/state/phonema (tokens live here)
-pub fn state_dir() -> PathBuf {
-    xdg_home("XDG_STATE_HOME", ".local/state").join("phonema")
-}
 
 /// XDG data dir for this app: ~/.local/share/phonema (managed zonos3 install)
 pub fn data_dir() -> PathBuf {

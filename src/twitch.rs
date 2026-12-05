@@ -10,42 +10,21 @@
 //!   object (title included) and supports a reward_id condition filter.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result};
 use futures_util::{SinkExt, StreamExt};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch, Mutex};
 use tracing::{error, info, warn};
 
-use crate::config;
 use crate::worker::{submit, Request};
 
 const WS_URL: &str = "wss://eventsub.wss.twitch.tv/ws?keepalive_timeout_seconds=30";
-const DEVICE_URL: &str = "https://id.twitch.tv/oauth2/device";
-const TOKEN_URL: &str = "https://id.twitch.tv/oauth2/token";
 const HELIX: &str = "https://api.twitch.tv/helix";
-const SCOPE: &str = "channel:read:redemptions";
 const SUB_TYPE: &str = "channel.channel_points_custom_reward_redemption.add";
 const SUB_VERSION: &str = "1";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Tokens {
-    access_token: String,
-    refresh_token: String,
-    /// Unix seconds; the token is refreshed 5 min before expiry.
-    expires_at: u64,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct DcfInfo {
-    pub verification_uri: String,
-    pub user_code: String,
-    pub expires_in: u64,
-}
 
 #[derive(Clone)]
 pub struct Service {
@@ -64,7 +43,6 @@ struct Shared {
 }
 
 struct Inner {
-    tokens: Option<Tokens>,
     broadcaster: Option<String>,
     auth_status: String, // idle | pending | success | expired | denied
     running: bool,
@@ -91,7 +69,6 @@ impl Service {
                 redemption_name,
             }),
             inner: Arc::new(Mutex::new(Inner {
-                tokens: None,
                 broadcaster: None,
                 auth_status: "idle".into(),
                 running: false,
@@ -100,73 +77,11 @@ impl Service {
         }
     }
 
-    fn token_path() -> PathBuf {
-        config::state_dir().join("token.json")
-    }
-
-    fn save_tokens(&self, t: &Tokens) -> Result<()> {
-        let dir = config::state_dir();
-        std::fs::create_dir_all(&dir).context("creating state dir")?;
-        let path = Self::token_path();
-        std::fs::write(&path, serde_json::to_string(t)?).context("writing token.json")?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-                .context("chmod token.json")?;
-        }
-        Ok(())
-    }
-
-    /// Valid access token, refreshing (and persisting) when stale.
+    /// Valid access token from the shared twitch-auth store. On first run
+    /// this bootstraps with a Device Code Flow (printed to the log), so a
+    /// standalone phonema binary works with no hub and no CLI installed.
     async fn valid_token(&self) -> Result<String> {
-        {
-            {
-                let inner = self.inner.lock().await;
-                if let Some(t) = inner.tokens.as_ref() {
-                    if t.expires_at > now_secs() + 300 {
-                        return Ok(t.access_token.clone());
-                    }
-                }
-            }
-        }
-        let refresh_token = {
-            let mut inner = self.inner.lock().await;
-            if inner.tokens.is_none() {
-                inner.tokens = read_tokens_file();
-            }
-            inner.tokens.as_ref().map(|t| t.refresh_token.clone())
-        };
-        let refresh_token = refresh_token.ok_or_else(|| anyhow!("no Twitch token, run POST /twitch/auth/start"))?;
-        self.refresh(&refresh_token).await
-    }
-
-    async fn refresh(&self, refresh_token: &str) -> Result<String> {
-        let resp: Value = self
-            .shared
-            .http
-            .post(TOKEN_URL)
-            .form(&[
-                ("grant_type", "refresh_token"),
-                ("refresh_token", refresh_token),
-                ("client_id", self.shared.client_id.as_str()),
-            ])
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let t = Tokens {
-            access_token: resp["access_token"].as_str().context("no access_token")?.into(),
-            refresh_token: resp["refresh_token"].as_str().context("no refresh_token")?.into(),
-            expires_at: now_secs() + resp["expires_in"].as_u64().unwrap_or(14400),
-        };
-        self.save_tokens(&t)?;
-        let access = t.access_token.clone();
-        let mut inner = self.inner.lock().await;
-        inner.tokens = Some(t);
-        info!("Twitch token refreshed");
-        Ok(access)
+        twitch_auth::ensure_login_async(twitch_auth::Account::Broadcaster).await
     }
 
     async fn helix_get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
@@ -243,109 +158,15 @@ impl Service {
         info!("Twitch EventSub disconnect requested");
     }
 
-    /// (running, broadcaster_id, auth_status, tokens_on_disk)
+    /// (running, broadcaster_id, auth_status, token_in_shared_store)
     pub async fn status(&self) -> (bool, Option<String>, String, bool) {
         let inner = self.inner.lock().await;
         (
             inner.running,
             inner.broadcaster.clone(),
             inner.auth_status.clone(),
-            Self::token_path().exists(),
+            twitch_auth::store::load(twitch_auth::Account::Broadcaster).is_some(),
         )
-    }
-
-    /// Start the Device Code Flow in the background; returns info to show the user.
-    pub async fn dcf_start(&self) -> Result<DcfInfo> {
-        let resp: Value = self
-            .shared
-            .http
-            .post(DEVICE_URL)
-            .form(&[("client_id", self.shared.client_id.as_str()), ("scope", SCOPE)])
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let info = DcfInfo {
-            verification_uri: resp["verification_uri"].as_str().context("no verification_uri")?.into(),
-            user_code: resp["user_code"].as_str().context("no user_code")?.into(),
-            expires_in: resp["expires_in"].as_u64().unwrap_or(300),
-        };
-        let device_code = resp["device_code"].as_str().context("no device_code")?.to_string();
-        let interval = resp["interval"].as_u64().unwrap_or(5).max(1);
-
-        {
-            let mut inner = self.inner.lock().await;
-            inner.auth_status = "pending".into();
-        }
-
-        let svc = self.clone();
-        tokio::spawn(async move {
-            match svc.poll_device_code(&device_code, interval, info.expires_in).await {
-                Ok(tokens) => {
-                    if let Err(e) = svc.save_tokens(&tokens) {
-                        error!("saving tokens: {e}");
-                    }
-                    {
-                        let mut inner = svc.inner.lock().await;
-                        inner.tokens = Some(tokens);
-                        inner.auth_status = "success".into();
-                    }
-                    info!("Twitch authorization complete");
-                    if let Err(e) = svc.connect().await {
-                        error!("auto-connect after DCF: {e:#}");
-                    }
-                }
-                Err(e) => {
-                    let msg = e.to_string();
-                    let status = if msg.contains("expired") { "expired" } else { "denied" };
-                    let mut inner = svc.inner.lock().await;
-                    inner.auth_status = status.into();
-                    warn!("Twitch DCF {status}: {e}");
-                }
-            }
-        });
-
-        Ok(info)
-    }
-
-    async fn poll_device_code(&self, device_code: &str, interval: u64, expires_in: u64) -> Result<Tokens> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(expires_in);
-        let mut current_interval = interval;
-        loop {
-            if tokio::time::Instant::now() >= deadline {
-                return Err(anyhow!("authorization expired"));
-            }
-            let resp: Value = self
-                .shared
-                .http
-                .post(TOKEN_URL)
-                .form(&[
-                    ("client_id", self.shared.client_id.as_str()),
-                    ("device_code", device_code),
-                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ])
-                .send()
-                .await?
-                .json()
-                .await?;
-            // Twitch may report errors as "error" or (HTTP 400 body) "message".
-            match resp["error"].as_str().or(resp["message"].as_str()) {
-                None => {
-                    return Ok(Tokens {
-                        access_token: resp["access_token"].as_str().context("no access_token")?.into(),
-                        refresh_token: resp["refresh_token"].as_str().context("no refresh_token")?.into(),
-                        expires_at: now_secs() + resp["expires_in"].as_u64().unwrap_or(14400),
-                    })
-                }
-                Some("authorization_pending") => {}
-                Some("slow_down") => current_interval += 5,
-                Some("expired_token") => return Err(anyhow!("authorization expired")),
-                Some("access_denied") => return Err(anyhow!("user denied authorization")),
-                Some(other) => return Err(anyhow!("token error: {other}")),
-            }
-            tokio::time::sleep(Duration::from_secs(current_interval)).await;
-        }
     }
 
     /// Create the EventSub subscription over REST for the live session.
@@ -406,11 +227,6 @@ impl Service {
             warn!("queue full or closed, redemption dropped");
         }
     }
-}
-
-fn read_tokens_file() -> Option<Tokens> {
-    let text = std::fs::read_to_string(Service::token_path()).ok()?;
-    serde_json::from_str(&text).ok()
 }
 
 enum SessionEnd {
@@ -558,12 +374,5 @@ async fn run_session(
             }
         }
     }
-}
-
-fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 

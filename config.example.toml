@@ -6,7 +6,9 @@ host = "0.0.0.0"
 port = 8000
 
 [twitch]
-client_id = "0dy5ss974g4hsuygfbvju265xrhb87"  # default app, override for your own
+# Twitch client ID lives in the shared env file now:
+# ~/.local/state/argus/.env (TWITCH_CLIENT_ID=...)
+
 # redemption_name = "Bot parla"               # custom reward title to listen to; omit for ALL
 
 [queue]

@@ -34,8 +34,6 @@ pub async fn run(state: Arc<AppState>) -> anyhow::Result<()> {
         .route("/twitch/disconnect", post(twitch_disconnect))
         .route("/twitch/reconnect", post(twitch_connect))
         .route("/twitch/status", get(twitch_status))
-        .route("/twitch/auth/start", post(auth_start))
-        .route("/twitch/auth/status", get(auth_status))
         .with_state(state.clone());
 
     let addr = format!("{}:{}", state.cfg.server.host, state.cfg.server.port);
@@ -123,27 +121,4 @@ async fn twitch_status(State(s): State<Arc<AppState>>) -> impl IntoResponse {
         "auth_status": auth_status,
         "tokens_exist": tokens_exist,
     }))
-}
-
-async fn auth_start(State(s): State<Arc<AppState>>) -> impl IntoResponse {
-    match s.twitch.dcf_start().await {
-        Ok(info) => (
-            StatusCode::OK,
-            Json(serde_json::json!({
-                "status": "pending",
-                "verification_uri": info.verification_uri,
-                "user_code": info.user_code,
-                "expires_in": info.expires_in,
-            })),
-        ),
-        Err(e) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "status": "error", "message": format!("{e:#}") })),
-        ),
-    }
-}
-
-async fn auth_status(State(s): State<Arc<AppState>>) -> impl IntoResponse {
-    let (_, _, auth_status, tokens_exist) = s.twitch.status().await;
-    Json(serde_json::json!({ "auth_status": auth_status, "tokens_exist": tokens_exist }))
 }

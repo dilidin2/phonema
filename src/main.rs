@@ -106,45 +106,32 @@ async fn main() -> anyhow::Result<()> {
     );
     tokio::spawn(worker.run());
 
-    // Twitch.
+    // Twitch. The client ID comes from the shared twitch-auth env
+    // (~/.local/state/argus/.env or TWITCH_CLIENT_ID). connect() bootstraps
+    // auth via the shared store: Device Code Flow on first run, printed to
+    // the log. It runs in the background so startup never blocks on login.
+    let client_id = match twitch_auth::store::client_id() {
+        Ok(id) => id,
+        Err(e) => {
+            error!("Twitch client id not configured: {e:#}");
+            std::process::exit(1);
+        }
+    };
     let twitch = Service::new(
-        cfg.twitch.client_id.clone(),
+        client_id,
         cfg.twitch.redemption_name.clone(),
         cfg.blacklist_lower(),
         req_tx.clone(),
         depth.clone(),
         Duration::from_secs(cfg.queue.timeout_secs),
     );
-    if twitch.status().await.3 {
-        info!("saved token found, connecting to Twitch");
-        if let Err(e) = twitch.connect().await {
-            warn!("auto-connect failed: {e:#} (use POST /twitch/auth/start)");
-        }
-    } else {
-        // No token: start the Device Code Flow ourselves. Polling, saving and
-        // auto-connect happen in the background (Service::dcf_start).
-        warn!("no token.json in state dir, starting Device Code Flow");
-        match twitch.dcf_start().await {
-            Ok(i) => {
-                eprintln!(
-                    "\n==========================================================\n\
-                     TWITCH LOGIN REQUIRED\n\
-                     -> {}\n\
-                     code: {}  (expires in {} s)\n\
-                     authorize in the browser; phonema continues automatically\n\
-==========================================================\n",
-                    i.verification_uri, i.user_code, i.expires_in
-                );
-                // Best effort: open the browser ourselves (link has the code pre-filled).
-                match std::process::Command::new("xdg-open").arg(&i.verification_uri).spawn() {
-                    Ok(_) => info!("browser opened for Twitch login"),
-                    Err(e) => warn!("xdg-open failed ({e}), open the link manually"),
-                }
+    {
+        let twitch = twitch.clone();
+        tokio::spawn(async move {
+            if let Err(e) = twitch.connect().await {
+                warn!("Twitch connect failed: {e:#}");
             }
-            Err(e) => {
-                error!("device code flow failed: {e:#} (retry: POST /twitch/auth/start)");
-            }
-        }
+        });
     }
 
     let state = Arc::new(api::AppState {
