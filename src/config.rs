@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
-use serde::Deserialize;
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use tracing::info;
 
 /// Full application config, loaded from a single TOML file.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default)]
@@ -22,7 +23,7 @@ pub struct Config {
     pub blacklist: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ServerCfg {
     pub host: String,
@@ -35,8 +36,8 @@ impl Default for ServerCfg {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct TwitchCfg {
     pub client_id: String,
     /// Only redemptions of the custom reward with this exact title are spoken.
@@ -44,7 +45,17 @@ pub struct TwitchCfg {
     pub redemption_name: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+impl Default for TwitchCfg {
+    fn default() -> Self {
+        Self {
+            // public client id of the original phonema app; override with your own
+            client_id: "0dy5ss974g4hsuygfbvju265xrhb87".into(),
+            redemption_name: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct QueueCfg {
     pub max_size: usize,
@@ -57,7 +68,7 @@ impl Default for QueueCfg {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TtsCfg {
     /// Base URL of the zonos3-server (ggml) instance.
@@ -72,7 +83,7 @@ impl Default for TtsCfg {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AudioCfg {
     /// Pulse/PipeWire sink name (e.g. a virtual sink for OBS). None = default sink.
@@ -86,7 +97,7 @@ impl Default for AudioCfg {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VoiceCfg {
     /// "random" (avoid immediate repeats) or "sequential".
@@ -103,6 +114,20 @@ impl Default for VoiceCfg {
             mode: "random".into(),
             voices: Vec::new(),
             voices_dir: "voices".into(),
+        }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            server: ServerCfg::default(),
+            twitch: TwitchCfg::default(),
+            queue: QueueCfg::default(),
+            tts: TtsCfg::default(),
+            audio: AudioCfg::default(),
+            voice: VoiceCfg::default(),
+            blacklist: Vec::new(),
         }
     }
 }
@@ -131,14 +156,16 @@ impl Config {
                 return Ok(cfg);
             }
         }
-        bail!(
-            "no config.toml found (looked in: {})",
-            candidates
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
+        // Nothing found: create a default config in the XDG dir and use it.
+        let default = Config::default();
+        let dir = config_dir();
+        let path = dir.join("config.toml");
+        std::fs::create_dir_all(&dir)
+            .with_context(|| format!("creating {}", dir.display()))?;
+        let body = format!("# created by phonema on first run\n\n{}", toml::to_string_pretty(&default)?);
+        std::fs::write(&path, body).with_context(|| format!("writing {}", path.display()))?;
+        info!("no config found, created default at {}", path.display());
+        Ok(default)
     }
 
     pub fn blacklist_lower(&self) -> Vec<String> {
