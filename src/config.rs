@@ -156,12 +156,12 @@ fn xdg_home(var: &str, fallback: &str) -> PathBuf {
     }
 }
 
-/// XDG config dir for this app: ~/.config/phonema-rust
+/// XDG config dir for this app: ~/.config/phonema
 pub fn config_dir() -> PathBuf {
-    xdg_home("XDG_CONFIG_HOME", ".config").join("phonema-rust")
+    xdg_home("XDG_CONFIG_HOME", ".config").join("phonema")
 }
 
-/// XDG state dir for this app: ~/.local/state/phonema-rust (tokens live here)
+/// XDG state dir for this app: ~/.local/state/phonema (tokens live here)
 pub fn state_dir() -> PathBuf {
-    xdg_home("XDG_STATE_HOME", ".local/state").join("phonema-rust")
+    xdg_home("XDG_STATE_HOME", ".local/state").join("phonema")
 }

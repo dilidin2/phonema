@@ -1,5 +1,5 @@
-# phonema-rust configuration
-# Copy to ~/.config/phonema-rust/config.toml and edit.
+# phonema configuration
+# Copy to ~/.config/phonema/config.toml and edit.
 
 [server]
 host = "0.0.0.0"
