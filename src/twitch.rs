@@ -329,7 +329,8 @@ impl Service {
                 .await?
                 .json()
                 .await?;
-            match resp["error"].as_str() {
+            // Twitch may report errors as "error" or (HTTP 400 body) "message".
+            match resp["error"].as_str().or(resp["message"].as_str()) {
                 None => {
                     return Ok(Tokens {
                         access_token: resp["access_token"].as_str().context("no access_token")?.into(),
@@ -464,22 +465,31 @@ async fn run_session(
     };
     let (mut sink, mut stream) = ws.split();
 
-    // First message must be session_welcome; then subscribe over REST.
-    let session_id = match tokio::time::timeout(Duration::from_secs(10), stream.next()).await {
-        Ok(Some(Ok(Message::Text(t)))) => {
-            let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
-            if v["metadata"]["message_type"].as_str() != Some("session_welcome") {
-                warn!("eventsub first message was not session_welcome");
+    // First message must be session_welcome; control frames (ping/pong) may
+    // arrive first, so skip them and answer pings. Then subscribe over REST.
+    let session_id = loop {
+        match tokio::time::timeout(Duration::from_secs(10), stream.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => {
+                let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
+                if v["metadata"]["message_type"].as_str() != Some("session_welcome") {
+                    warn!("eventsub first message was not session_welcome");
+                    return SessionEnd::Fresh;
+                }
+                match v["payload"]["session"]["id"].as_str() {
+                    Some(id) => break id.to_string(),
+                    None => return SessionEnd::Fresh,
+                }
+            }
+            Ok(Some(Ok(Message::Ping(p)))) => {
+                if sink.send(Message::Pong(p)).await.is_err() {
+                    return SessionEnd::Fresh;
+                }
+            }
+            Ok(Some(Ok(Message::Pong(_)))) => {}
+            _ => {
+                warn!("eventsub: no session_welcome");
                 return SessionEnd::Fresh;
             }
-            match v["payload"]["session"]["id"].as_str() {
-                Some(id) => id.to_string(),
-                None => return SessionEnd::Fresh,
-            }
-        }
-        _ => {
-            warn!("eventsub: no session_welcome");
-            return SessionEnd::Fresh;
         }
     };
 
@@ -502,6 +512,14 @@ async fn run_session(
             msg = stream.next() => {
                 let t = match msg {
                     Some(Ok(Message::Text(t))) => t,
+                    // answer pings, ignore pongs; anything else ends the session
+                    Some(Ok(Message::Ping(p))) => {
+                        if sink.send(Message::Pong(p)).await.is_err() {
+                            return SessionEnd::Fresh;
+                        }
+                        continue;
+                    }
+                    Some(Ok(Message::Pong(_))) => continue,
                     _ => return SessionEnd::Fresh, // closed or error
                 };
                 let Ok(v) = serde_json::from_str::<Value>(&t) else { continue };
@@ -519,9 +537,9 @@ async fn run_session(
                         return SessionEnd::Fresh;
                     }
                     "notification" => {
-                        if v["subscription"]["type"].as_str() != Some(SUB_TYPE) {
-                            continue;
-                        }
+                        // NB: Twitch sends notifications with only metadata + payload
+                        // (no subscription field); the server-side condition already
+                        // filters by reward id, and handle_redemption re-checks the title.
                         // dedup by message_id (resumed sessions can redeliver)
                         let msg_id = v["metadata"]["message_id"].as_str().unwrap_or("");
                         if !msg_id.is_empty() {

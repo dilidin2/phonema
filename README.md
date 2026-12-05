@@ -52,14 +52,19 @@ elsewhere and just probes it.
 A default `~/.config/phonema/config.toml` is created automatically; edit it or
 pass a path as the first argument.
 
-Authorize Twitch once (token saved to `~/.local/state/phonema/token.json`):
+On first run (no stored token), phonema starts the Twitch Device Code Flow by
+itself: it prints a banner with the verification link and opens your browser.
+Authorize once; the token is saved to `~/.local/state/phonema/token.json`
+(auto-refreshed) and the EventSub listener connects. Manual fallback:
 
 ```sh
 curl -X POST http://localhost:8100/twitch/auth/start
 # open the verification_uri and enter the user_code
 ```
 
-After authorization completes, the EventSub listener connects automatically.
+Only redemptions of the custom reward named in `[twitch] redemption_name`
+(exact title match) are spoken; leave it unset to speak every custom
+redemption.
 
 ## HTTP API
 

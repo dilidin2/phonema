@@ -68,7 +68,8 @@ fn port_of(url: &str) -> u16 {
 /// Make sure a zonos3-server is reachable at `url`.
 ///
 /// Returns the spawned child process when phonema started it itself
-/// (killed on drop), or None when an already-running server answered.
+/// (kill the whole process group with `kill_tree` on shutdown), or None
+/// when an already-running server answered.
 pub async fn ensure(url: &str) -> Result<Option<tokio::process::Child>> {
     if engine_health(url).await {
         info!("zonos3-server already running at {url}");
@@ -93,6 +94,19 @@ pub async fn ensure(url: &str) -> Result<Option<tokio::process::Child>> {
 
 fn child_ok(child: &mut tokio::process::Child) -> bool {
     matches!(child.try_wait(), Ok(None))
+}
+
+/// Kill a managed zonos3-server and all its worker children (whole process group).
+pub async fn kill_tree(child: &mut tokio::process::Child) {
+    if let Some(pid) = child.id() {
+        // negative pid = whole process group (spawned with process_group(0))
+        let _ = std::process::Command::new("kill")
+            .arg("-9")
+            .arg(format!("-{pid}"))
+            .status();
+    }
+    let _ = child.wait().await;
+    info!("zonos3-server stopped");
 }
 
 fn engine_health(url: &str) -> impl std::future::Future<Output = bool> + '_ {
@@ -120,6 +134,9 @@ fn spawn_server(url: &str) -> Result<tokio::process::Child> {
         .arg(models_dir().join("voices"))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
+        // Own process group: zonos3-server spawns worker children (posix_spawn),
+        // so shutdown must kill the whole group, not just the parent.
+        .process_group(0)
         .kill_on_drop(true);
     let child = cmd.spawn().context("spawning zonos3-server")?;
     info!("spawned zonos3-server (pid {}), logs discarded", child.id().unwrap_or(0));

@@ -121,11 +121,31 @@ async fn main() -> anyhow::Result<()> {
             warn!("auto-connect failed: {e:#} (use POST /twitch/auth/start)");
         }
     } else {
-        warn!("no token.json in state dir, run POST /twitch/auth/start after startup");
+        // No token: start the Device Code Flow ourselves. Polling, saving and
+        // auto-connect happen in the background (Service::dcf_start).
+        warn!("no token.json in state dir, starting Device Code Flow");
+        match twitch.dcf_start().await {
+            Ok(i) => {
+                eprintln!(
+                    "\n==========================================================\n\
+                     TWITCH LOGIN REQUIRED\n\
+                     -> {}\n\
+                     code: {}  (expires in {} s)\n\
+                     authorize in the browser; phonema continues automatically\n\
+==========================================================\n",
+                    i.verification_uri, i.user_code, i.expires_in
+                );
+                // Best effort: open the browser ourselves (link has the code pre-filled).
+                match std::process::Command::new("xdg-open").arg(&i.verification_uri).spawn() {
+                    Ok(_) => info!("browser opened for Twitch login"),
+                    Err(e) => warn!("xdg-open failed ({e}), open the link manually"),
+                }
+            }
+            Err(e) => {
+                error!("device code flow failed: {e:#} (retry: POST /twitch/auth/start)");
+            }
+        }
     }
-
-    // Keep the managed server alive until shutdown (killed on drop).
-    let _managed_server = managed;
 
     let state = Arc::new(api::AppState {
         cfg,
@@ -135,5 +155,11 @@ async fn main() -> anyhow::Result<()> {
         twitch,
     });
 
-    api::run(state).await
+    let result = api::run(state).await;
+
+    // Stop the managed zonos3-server (whole process group: it spawns workers).
+    if let Some(mut child) = managed {
+        bootstrap::kill_tree(&mut child).await;
+    }
+    result
 }
