@@ -1,6 +1,6 @@
 [package]
 name = "phonema-rust"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2021"
 description = "Real-time TTS service for Twitch channel point redemptions, powered by ZONOS3-Mini"
 license = "MIT"
